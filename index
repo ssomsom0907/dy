@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 음성 번역기 - DeepL & 무료 폴백 듀얼 파이프라인</title>
+  <!-- Tailwind CSS CDN 로드 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans KR', 'sans-serif'],
+          },
+          animation: {
+            'pulse-fast': 'pulse 1.2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col justify-between antialiased selection:bg-indigo-100 selection:text-indigo-800">
+
+  <!-- 최상단 메시지/알림 배너 (alert 대체용 커스텀 토스트 컨테이너) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- DeepL 오류 발생 시 무료 번역 전환 확인 모달 -->
+  <div id="fallback-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 transform transition-all">
+      <div class="flex items-center gap-3 text-amber-600 mb-3">
+        <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+        </svg>
+        <h3 class="text-lg font-bold text-slate-900">DeepL API 호출 오류 발생</h3>
+      </div>
+      <p id="fallback-modal-reason" class="text-sm text-slate-600 leading-relaxed mb-4 bg-amber-50/70 border border-amber-200/80 rounded-xl p-3">
+        오류 상세 내용이 여기에 표시됩니다.
+      </p>
+      <p class="text-sm text-slate-700 mb-6">
+        무료 번역 경로(MyMemory API)로 즉시 전환하여 번역을 계속 진행할까요?
+      </p>
+      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
+        <button id="modal-cancel-btn" type="button" class="px-4 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">
+          취소
+        </button>
+        <button id="modal-switch-once-btn" type="button" class="px-4 py-2.5 rounded-xl text-sm font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors">
+          이번만 무료 번역 사용
+        </button>
+        <button id="modal-switch-always-btn" type="button" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-colors">
+          무료 모드로 전환
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 메인 컨테이너 -->
+  <div class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+
+    <!-- 헤더 & 현재 작동 모드 배지 -->
+    <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-200">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">AI 다국어 음성 번역기</h1>
+          <p class="text-xs sm:text-sm text-slate-500">한국어 · 영어 · 일본어 실시간 음성 인식 및 하이브리드 번역 파이프라인</p>
+        </div>
+      </div>
+
+      <!-- 엔진 상태 배지 -->
+      <div class="flex items-center gap-2 self-start sm:self-auto">
+        <span id="engine-status-badge" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 transition-all">
+          <span id="engine-status-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="engine-status-text">무료 번역 모드</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- 1. 상단 API 설정 카드 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5 sm:p-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+            </svg>
+            DeepL API 설정 (선택 사항)
+          </h2>
+          <p class="text-xs text-slate-500 mt-0.5">
+            API 키를 입력하면 고품질 DeepL 엔진(<code class="text-indigo-600 bg-indigo-50 px-1 rounded">:fx</code> 무료 키 / 일반 유료 키 자동 판별)이 활성화되며, 미입력 시 무료 번역 엔진으로 자동 작동합니다.
+          </p>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+          <input id="auto-fallback-checkbox" type="checkbox" class="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 border-slate-300" />
+          <span>오류 시 묻지 않고 즉시 무료 폴백</span>
+        </label>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3">
+        <!-- 비밀번호 마스킹 입력창 + 표시/숨기기 토글 -->
+        <div class="relative flex-1">
+          <input
+            id="deepl-api-key-input"
+            type="password"
+            autocomplete="off"
+            placeholder="DeepL API 키를 입력하세요 (예: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx)"
+            class="w-full pl-4 pr-12 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all font-mono"
+          />
+          <button
+            id="toggle-key-visibility-btn"
+            type="button"
+            title="API 키 표시/숨기기"
+            class="absolute inset-y-0 right-0 px-3.5 flex items-center text-slate-400 hover:text-slate-700 transition-colors"
+          >
+            <!-- 눈 아이콘 (숨김 상태) -->
+            <svg id="eye-icon-show" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+            </svg>
+            <!-- 사선 눈 아이콘 (표시 상태) -->
+            <svg id="eye-icon-hide" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- 저장 / 삭제 버튼 그룹 -->
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="save-api-key-btn"
+            type="button"
+            class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 active:scale-[0.99] transition-all shadow-sm"
+          >
+            키 저장
+          </button>
+          <button
+            id="clear-api-key-btn"
+            type="button"
+            class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-medium bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-600 border border-slate-200 transition-all"
+          >
+            키 삭제
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 언어 선택 및 번역 방향 컨트롤 바 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5">
+      <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+
+        <!-- 원문(STT 인식) 언어 선택 탭 -->
+        <div class="flex flex-col gap-1.5 flex-1">
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">음성 인식 및 원문 언어 (STT)</span>
+          <div id="source-lang-tabs" class="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
+            <button type="button" data-lang="KO" class="source-tab py-2 px-3 rounded-lg text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm">
+              🇰🇷 한국어 <span class="hidden sm:inline text-xs font-normal text-slate-400">(ko-KR)</span>
+            </button>
+            <button type="button" data-lang="EN" class="source-tab py-2 px-3 rounded-lg text-sm font-medium transition-all text-slate-600 hover:text-slate-900">
+              🇺🇸 영어 <span class="hidden sm:inline text-xs font-normal text-slate-400">(en-US)</span>
+            </button>
+            <button type="button" data-lang="JA" class="source-tab py-2 px-3 rounded-lg text-sm font-medium transition-all text-slate-600 hover:text-slate-900">
+              🇯🇵 일본어 <span class="hidden sm:inline text-xs font-normal text-slate-400">(ja-JP)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 언어 스왑(방향 전환) 버튼 -->
+        <div class="flex items-center justify-center lg:pt-5">
+          <button
+            id="swap-lang-btn"
+            type="button"
+            title="원문과 목표 언어 맞바꾸기"
+            class="p-3 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 border border-slate-200 transition-all active:rotate-180 duration-200"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- 목표 번역 언어 선택 탭 -->
+        <div class="flex flex-col gap-1.5 flex-1">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">번역 목표 언어 (Target)</span>
+            <span id="direction-badge" class="text-xs font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">KO → EN</span>
+          </div>
+          <div id="target-lang-tabs" class="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
+            <button type="button" data-lang="KO" class="target-tab py-2 px-3 rounded-lg text-sm font-medium transition-all text-slate-600 hover:text-slate-900">
+              🇰🇷 한국어
+            </button>
+            <button type="button" data-lang="EN" class="target-tab py-2 px-3 rounded-lg text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm">
+              🇺🇸 영어
+            </button>
+            <button type="button" data-lang="JA" class="target-tab py-2 px-3 rounded-lg text-sm font-medium transition-all text-slate-600 hover:text-slate-900">
+              🇯🇵 일본어
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- 3. 듀얼 패널: 음성 인식(원문) & 번역 결과 -->
+    <main class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+      <!-- 좌측 패널: 음성 인식 및 원문 입력 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 flex flex-col overflow-hidden">
+        <!-- 패널 헤더 -->
+        <div class="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200/80 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span id="source-panel-label" class="text-sm font-bold text-slate-800">원문 (한국어 · ko-KR)</span>
+            <span id="stt-live-indicator" class="hidden inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-700 animate-pulse-fast">
+              <span class="w-1.5 h-1.5 rounded-full bg-rose-600"></span>
+              듣는 중...
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="clear-text-btn" type="button" class="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg hover:bg-slate-200/60 transition-colors">
+              지우기
+            </button>
+          </div>
+        </div>
+
+        <!-- 텍스트 영역 + 실시간 중간 인식(Interim) 오버레이 박스 -->
+        <div class="p-5 flex-1 flex flex-col gap-3">
+          <textarea
+            id="source-textarea"
+            rows="6"
+            placeholder="마이크 버튼을 눌러 말씀하시거나, 여기에 직접 번역할 텍스트를 입력하세요..."
+            class="w-full flex-1 resize-none border-0 focus:ring-0 p-0 text-base sm:text-lg text-slate-800 placeholder-slate-400 leading-relaxed focus:outline-none"
+          ></textarea>
+
+          <!-- 실시간 중간 인식 결과(interimResults) 전용 표시 영역 -->
+          <div id="interim-box" class="hidden rounded-xl bg-indigo-50/70 border border-indigo-100 p-3 text-sm text-indigo-800">
+            <div class="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-500 uppercase mb-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping"></span>
+              실시간 음성 인식 중 (확정 전)
+            </div>
+            <p id="interim-transcript" class="italic text-indigo-900/90 break-words"></p>
+          </div>
+
+          <!-- STT 상태 / 오류 안내 메시지 박스 -->
+          <div id="stt-status-bar" class="text-xs text-slate-500 bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-200/70 flex items-center justify-between gap-2">
+            <span id="stt-status-message">준비 완료: 마이크 버튼을 눌러 음성을 입력하세요.</span>
+            <label class="inline-flex items-center gap-1.5 shrink-0 cursor-pointer select-none text-slate-600">
+              <input id="continuous-stt-checkbox" type="checkbox" checked class="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 border-slate-300" />
+              <span>연속 인식</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 하단 컨트롤 액션 바 -->
+        <div class="px-5 py-4 bg-slate-50/90 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+          <button
+            id="mic-toggle-btn"
+            type="button"
+            class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm shadow-indigo-200 transition-all active:scale-[0.98]"
+          >
+            <svg id="mic-icon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+            </svg>
+            <span id="mic-btn-label">음성 인식 시작</span>
+          </button>
+
+          <button
+            id="manual-translate-btn"
+            type="button"
+            class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 transition-all active:scale-[0.98]"
+          >
+            <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
+            </svg>
+            <span>지금 번역하기</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 우측 패널: 번역 결과 출력 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 flex flex-col overflow-hidden">
+        <!-- 패널 헤더 -->
+        <div class="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200/80 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span id="target-panel-label" class="text-sm font-bold text-slate-800">번역 결과 (영어)</span>
+            <span id="used-provider-tag" class="hidden px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-200/80 text-slate-700">
+              대기 중
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <!-- 음성 듣기 (TTS) 버튼 -->
+            <button
+              id="speak-translation-btn"
+              type="button"
+              title="번역 결과 음성으로 듣기"
+              class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-indigo-600 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+              </svg>
+              <span>듣기</span>
+            </button>
+            <!-- 복사 버튼 -->
+            <button
+              id="copy-translation-btn"
+              type="button"
+              title="번역 결과 클립보드 복사"
+              class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-indigo-600 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span>복사</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 번역 결과 텍스트 본문 -->
+        <div class="p-5 flex-1 flex flex-col justify-between relative">
+          <!-- 로딩 인디케이터 -->
+          <div id="translation-loader" class="hidden absolute inset-0 bg-white/80 backdrop-blur-[1px] flex items-center justify-center z-10">
+            <div class="flex items-center gap-2.5 px-4 py-2 rounded-full bg-indigo-50 text-indigo-700 text-sm font-semibold border border-indigo-100 shadow-sm">
+              <svg class="animate-spin h-4 w-4 text-indigo-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              <span>번역 엔진 처리 중...</span>
+            </div>
+          </div>
+
+          <div
+            id="translated-output"
+            class="text-base sm:text-lg text-slate-800 leading-relaxed whitespace-pre-wrap break-words min-h-[160px]"
+          ><span class="text-slate-400 text-base">음성 인식이 완료되거나 번역 버튼을 누르면 이곳에 결과가 표시됩니다.</span></div>
+
+          <!-- 최근 번역 히스토리 미니 로그 -->
+          <div class="mt-4 pt-3 border-t border-slate-100">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-slate-400">최근 번역 기록</span>
+              <button id="clear-history-btn" type="button" class="text-[11px] text-slate-400 hover:text-slate-600">기록 초기화</button>
+            </div>
+            <div id="history-list" class="space-y-2 max-h-36 overflow-y-auto pr-1 text-xs">
+              <p class="text-slate-400 italic">아직 번역 기록이 없습니다.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- 푸터 -->
+  <footer class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 border-t border-slate-200/60">
+    <p>Web Speech API (ko-KR / en-US / ja-JP) + DeepL API & MyMemory Fallback Router</p>
+    <p class="mt-1 sm:mt-0">API 키는 브라우저 로컬 스토리지(localStorage)에만 안전하게 보관됩니다.</p>
+  </footer>
+
+  <!-- 애플리케이션 핵심 자바스크립트 -->
+  <script>
+    /**
+     * ============================================================================
+     * 1. 전역 상수 및 상태 관리 (State & Configuration)
+     * ============================================================================
+     */
+    const STORAGE_KEYS = {
+      DEEPL_API_KEY: 'ai_voice_translator_deepl_key',
+      AUTO_FALLBACK: 'ai_voice_translator_auto_fallback',
+    };
+
+    // 언어 메타데이터 (STT BCP-47 코드 및 번역 API 코드 매핑)
+    const LANGUAGE_META = {
+      KO: { label: '한국어', sttCode: 'ko-KR', deeplSource: 'KO', deeplTarget: 'KO', freeCode: 'ko' },
+      EN: { label: '영어',   sttCode: 'en-US', deeplSource: 'EN', deeplTarget: 'EN-US', freeCode: 'en' },
+      JA: { label: '일본어', sttCode: 'ja-JP', deeplSource: 'JA', deeplTarget: 'JA', freeCode: 'ja' },
+    };
+
+    // 애플리케이션 중앙 상태 객체
+    const appState = {
+      apiKey: '',
+      forceFreeMode: false,      // 사용자가 오류 모달에서 "무료 모드로 전환"을 선택한 경우 true
+      autoFallback: false,       // 오류 시 묻지 않고 자동 전환 여부
+      sourceLang: 'KO',          // 기본 원문 언어: 한국어
+      targetLang: 'EN',          // 기본 목표 언어: 영어
+      isListening: false,        // 음성 인식 활성화 상태
+      finalTranscript: '',       // 확정된 음성 인식 누적 텍스트
+      history: [],               // 번역 히스토리 배열
+    };
+
+    // DOM 요소 참조 캐싱
+    const DOM = {
+      apiKeyInput: document.getElementById('deepl-api-key-input'),
+      toggleKeyBtn: document.getElementById('toggle-key-visibility-btn'),
+      eyeShow: document.getElementById('eye-icon-show'),
+      eyeHide: document.getElementById('eye-icon-hide'),
+      saveKeyBtn: document.getElementById('save-api-key-btn'),
+      clearKeyBtn: document.getElementById('clear-api-key-btn'),
+      autoFallbackCheckbox: document.getElementById('auto-fallback-checkbox'),
+
+      engineBadge: document.getElementById('engine-status-badge'),
+      engineDot: document.getElementById('engine-status-dot'),
+      engineText: document.getElementById('engine-status-text'),
+
+      sourceTabs: document.querySelectorAll('.source-tab'),
+      targetTabs: document.querySelectorAll('.target-tab'),
+      swapLangBtn: document.getElementById('swap-lang-btn'),
+      directionBadge: document.getElementById('direction-badge'),
+      sourcePanelLabel: document.getElementById('source-panel-label'),
+      targetPanelLabel: document.getElementById('target-panel-label'),
+
+      sourceTextarea: document.getElementById('source-textarea'),
+      interimBox: document.getElementById('interim-box'),
+      interimTranscript: document.getElementById('interim-transcript'),
+      sttLiveIndicator: document.getElementById('stt-live-indicator'),
+      sttStatusMessage: document.getElementById('stt-status-message'),
+      continuousCheckbox: document.getElementById('continuous-stt-checkbox'),
+      micToggleBtn: document.getElementById('mic-toggle-btn'),
+      micBtnLabel: document.getElementById('mic-btn-label'),
+      clearTextBtn: document.getElementById('clear-text-btn'),
+      manualTranslateBtn: document.getElementById('manual-translate-btn'),
+
+      translatedOutput: document.getElementById('translated-output'),
+      translationLoader: document.getElementById('translation-loader'),
+      usedProviderTag: document.getElementById('used-provider-tag'),
+      speakBtn: document.getElementById('speak-translation-btn'),
+      copyBtn: document.getElementById('copy-translation-btn'),
+      historyList: document.getElementById('history-list'),
+      clearHistoryBtn: document.getElementById('clear-history-btn'),
+
+      fallbackModal: document.getElementById('fallback-modal'),
+      fallbackModalReason: document.getElementById('fallback-modal-reason'),
+      modalCancelBtn: document.getElementById('modal-cancel-btn'),
+      modalSwitchOnceBtn: document.getElementById('modal-switch-once-btn'),
+      modalSwitchAlwaysBtn: document.getElementById('modal-switch-always-btn'),
+
+      toastContainer: document.getElementById('toast-container'),
+    };
+
+    /**
+     * ============================================================================
+     * 2. UI 유틸리티 (알림 토스트 & 상태 배지 업데이트)
+     * ============================================================================
+     */
+    function showToast(message, type = 'info') {
+      const colors = {
+        info: 'bg-slate-800 text-white border-slate-700',
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        warning: 'bg-amber-500 text-white border-amber-400',
+        error: 'bg-rose-600 text-white border-rose-500',
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium transition-all duration-300 transform translate-y-0 opacity-100 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<span>${message}</span>`;
+
+      DOM.toastContainer.appendChild(toast);
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    /**
+     * 현재 활성화된 번역 엔진 상태를 상단 배지에 반영합니다.
+     */
+    function updateEngineStatusBadge() {
+      const trimmedKey = appState.apiKey.trim();
+
+      if (!trimmedKey || appState.forceFreeMode) {
+        // 무료 번역 모드 배지 스타일
+        DOM.engineBadge.className = 'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 transition-all';
+        DOM.engineDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        DOM.engineText.textContent = appState.forceFreeMode && trimmedKey
+          ? '무료 번역 모드 (수동 전환됨)'
+          : '무료 번역 모드';
+      } else {
+        // DeepL 키 형식 판별 (:fx 접미사 유무)
+        const isFreePlanKey = trimmedKey.endsWith(':fx');
+        DOM.engineBadge.className = 'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 transition-all';
+        DOM.engineDot.className = 'w-2 h-2 rounded-full bg-indigo-600 animate-pulse';
+        DOM.engineText.textContent = isFreePlanKey
+          ? 'DeepL API 활성 (Free 엔드포인트)'
+          : 'DeepL API 활성 (Pro 엔드포인트)';
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 3. API 키 라우터 & 번역 파이프라인 (DeepL Router + Free Fallback Translator)
+     * ============================================================================
+     */
+
+    /**
+     * [핵심 함수 1: DeepL 엔드포인트 판별 및 호출기]
+     * - API 키 끝자리가 ':fx'이면 무료 플랜 엔드포인트(api-free.deepl.com)를,
+     *   그렇지 않으면 유료 프로 엔드포인트(api.deepl.com)를 자동 선택하여 호출합니다.
+     * - HTTP 상태 코드(403, 429, 456 등) 및 네트워크/CORS 예외를 명확한 한국어 사유로 변환합니다.
+     */
+    async function callDeepLTranslate(text, sourceLang, targetLang, apiKey) {
+      const cleanKey = apiKey.trim();
+      const isFreeTier = cleanKey.endsWith(':fx');
+      const endpoint = isFreeTier
+        ? 'https://api-free.deepl.com/v2/translate'
+        : 'https://api.deepl.com/v2/translate';
+
+      const sourceMeta = LANGUAGE_META[sourceLang];
+      const targetMeta = LANGUAGE_META[targetLang];
+
+      // DeepL 표준 Form URL-Encoded 페이로드 구성
+      const params = new URLSearchParams();
+      params.append('text', text);
+      params.append('source_lang', sourceMeta.deeplSource);
+      params.append('target_lang', targetMeta.deeplTarget);
+
+      let response;
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Authorization': `DeepL-Auth-Key ${cleanKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: params.toString(),
+        });
+      } catch (networkErr) {
+        // 브라우저 직접 호출 시 CORS 정책 차단 또는 오프라인 네트워크 에러 처리
+        throw new Error(
+          '네트워크 연결 실패 또는 브라우저 CORS 정책으로 DeepL 서버에 직접 접근할 수 없습니다. (로컬 프록시 서버 사용 또는 무료 번역 폴백 권장)'
+        );
+      }
+
+      if (!response.ok) {
+        switch (response.status) {
+          case 403:
+            throw new Error('DeepL 인증 실패 (HTTP 403): API 키가 올바르지 않거나 만료되었습니다.');
+          case 429:
+            throw new Error('DeepL 요청 한도 초과 (HTTP 429): 짧은 시간에 너무 많은 요청을 보냈습니다.');
+          case 456:
+            throw new Error('DeepL 월간 무료 할당량 소진 (HTTP 456): 이번 달 번역 글자 수 한도를 초과했습니다.');
+          case 400:
+            throw new Error('DeepL 잘못된 요청 (HTTP 400): 언어 코드 또는 파라미터를 확인해 주세요.');
+          default:
+            throw new Error(`DeepL 서버 오류 (HTTP ${response.status}): 일시적인 장애가 발생했습니다.`);
+        }
+      }
+
+      const data = await response.json();
+      if (!data.translations || !data.translations[0]?.text) {
+        throw new Error('DeepL 응답 데이터에서 번역 결과를 찾을 수 없습니다.');
+      }
+
+      return {
+        translatedText: data.translations[0].text,
+        provider: isFreeTier ? 'DeepL Free API' : 'DeepL Pro API',
+      };
+    }
+
+    /**
+     * [핵심 함수 2: 무료 번역 폴백기 (Fallback Translator)]
+     * - API 키가 없거나 DeepL 오류 발생 시 동작하는 무인증 무료 번역 파이프라인입니다.
+     * - 1차로 공개 MyMemory Translation API를 호출하며, 만약 해당 무료 API마저 오프라인/장애일 경우
+     *   2차 로컬 사전/안내 폴백 핸들러가 동작하여 앱이 멈추지 않도록 보장합니다.
+     */
+    async function fallbackFreeTranslate(text, sourceLang, targetLang) {
+      const srcCode = LANGUAGE_META[sourceLang].freeCode;
+      const tgtCode = LANGUAGE_META[targetLang].freeCode;
+
+      try {
+        const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${srcCode}|${tgtCode}`;
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(`무료 API 응답 오류 (${res.status})`);
+        }
+        const data = await res.json();
+
+        if (data.responseStatus === 200 && data.responseData?.translatedText) {
+          return {
+            translatedText: data.responseData.translatedText,
+            provider: '무료 번역 엔진 (MyMemory)',
+          };
+        }
+        throw new Error(data.responseDetails || '무료 번역 응답 형식이 올바르지 않습니다.');
+      } catch (err) {
+        // 네트워크 단절 등 최후의 상황에서도 안전하게 결과를 반환하는 로컬 폴백 핸들러
+        console.warn('[Fallback Handler 작동]:', err);
+        return {
+          translatedText: `[오프라인/폴백 안내] "${text}"\n(현재 외부 무료 번역 서버 연결이 원활하지 않아 원문을 보존했습니다. 네트워크 상태를 확인해 주세요.)`,
+          provider: '로컬 안전 폴백 핸들러',
+        };
+      }
+    }
+
+    /**
+     * 사용자에게 DeepL 실패 사유를 모달로 알리고 무료 번역 폴백 전환 여부를 묻는 비동기 프롬프트
+     */
+    function askUserForFallback(errorMessage) {
+      return new Promise((resolve) => {
+        DOM.fallbackModalReason.textContent = errorMessage;
+        DOM.fallbackModal.classList.remove('hidden');
+        DOM.fallbackModal.classList.add('flex');
+
+        const cleanup = () => {
+          DOM.fallbackModal.classList.add('hidden');
+          DOM.fallbackModal.classList.remove('flex');
+          DOM.modalCancelBtn.onclick = null;
+          DOM.modalSwitchOnceBtn.onclick = null;
+          DOM.modalSwitchAlwaysBtn.onclick = null;
+        };
+
+        DOM.modalCancelBtn.onclick = () => {
+          cleanup();
+          resolve('cancel');
+        };
+
+        DOM.modalSwitchOnceBtn.onclick = () => {
+          cleanup();
+          resolve('once');
+        };
+
+        DOM.modalSwitchAlwaysBtn.onclick = () => {
+          cleanup();
+          resolve('always');
+        };
+      });
+    }
+
+    /**
+     * [핵심 함수 3: 통합 번역 라우터 (Translation Router)]
+     * - 입력 텍스트 검증 -> 원문/목표 언어 동일 여부 체크 -> API 키 유무에 따른 라우팅 ->
+     *   DeepL 실패 시 사용자 선택 또는 자동 폴백 처리 -> UI 결과 및 히스토리 렌더링
+     */
+    async function routeTranslation(rawText) {
+      const text = rawText.trim();
+      if (!text) return;
+
+      // 원문과 목표 언어가 같은 경우 번역 API 호출 생략
+      if (appState.sourceLang === appState.targetLang) {
+        renderTranslationResult(text, '동일 언어 (번역 생략)');
+        return;
+      }
+
+      DOM.translationLoader.classList.remove('hidden');
+      const hasValidKey = Boolean(appState.apiKey.trim()) && !appState.forceFreeMode;
+
+      try {
+        let result;
+
+        if (hasValidKey) {
+          try {
+            // 경로 A: DeepL API 우선 호출
+            result = await callDeepLTranslate(text, appState.sourceLang, appState.targetLang, appState.apiKey);
+          } catch (deeplError) {
+            // DeepL 실패 시 자동 폴백 옵션 확인 또는 사용자 선택 모달 호출
+            if (appState.autoFallback) {
+              showToast(`DeepL 오류로 무료 번역으로 자동 전환되었습니다. (${deeplError.message})`, 'warning');
+              result = await fallbackFreeTranslate(text, appState.sourceLang, appState.targetLang);
+            } else {
+              DOM.translationLoader.classList.add('hidden');
+              const choice = await askUserForFallback(deeplError.message);
+
+              if (choice === 'cancel') {
+                showToast('번역이 취소되었습니다.', 'info');
+                return;
+              }
+              if (choice === 'always') {
+                appState.forceFreeMode = true;
+                updateEngineStatusBadge();
+                showToast('무료 번역 모드로 전환되었습니다.', 'success');
+              }
+
+              DOM.translationLoader.classList.remove('hidden');
+              result = await fallbackFreeTranslate(text, appState.sourceLang, appState.targetLang);
+            }
+          }
+        } else {
+          // 경로 B: 키 미입력 또는 무료 모드 전환 상태 -> 무료 번역 폴백 즉시 실행
+          result = await fallbackFreeTranslate(text, appState.sourceLang, appState.targetLang);
+        }
+
+        renderTranslationResult(result.translatedText, result.provider);
+        addHistoryItem(text, result.translatedText, result.provider);
+      } finally {
+        DOM.translationLoader.classList.add('hidden');
+      }
+    }
+
+    /**
+     * 번역 결과 텍스트 및 사용된 엔진 태그를 화면에 표시합니다.
+     */
+    function renderTranslationResult(translatedText, providerName) {
+      DOM.translatedOutput.textContent = translatedText;
+      DOM.usedProviderTag.textContent = providerName;
+      DOM.usedProviderTag.classList.remove('hidden');
+
+      if (providerName.includes('DeepL')) {
+        DOM.usedProviderTag.className = 'px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-100 text-indigo-700';
+      } else {
+        DOM.usedProviderTag.className = 'px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-100 text-emerald-700';
+      }
+    }
+
+    /**
+     * 최근 번역 기록 리스트 업데이트
+     */
+    function addHistoryItem(sourceText, translatedText, provider) {
+      appState.history.unshift({
+        id: Date.now(),
+        dir: `${appState.sourceLang} → ${appState.targetLang}`,
+        sourceText,
+        translatedText,
+        provider,
+      });
+
+      if (appState.history.length > 10) appState.history.pop();
+      renderHistoryList();
+    }
+
+    function renderHistoryList() {
+      if (appState.history.length === 0) {
+        DOM.historyList.innerHTML = '<p class="text-slate-400 italic">아직 번역 기록이 없습니다.</p>';
+        return;
+      }
+
+      DOM.historyList.innerHTML = appState.history.map(item => `
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 hover:border-indigo-200 transition-colors">
+          <div class="flex items-center justify-between text-[10px] font-semibold text-slate-400 mb-1">
+            <span class="text-indigo-600">${item.dir}</span>
+            <span>${item.provider}</span>
+          </div>
+          <p class="text-slate-600 truncate">${escapeHtml(item.sourceText)}</p>
+          <p class="text-slate-900 font-medium truncate mt-0.5">${escapeHtml(item.translatedText)}</p>
+        </div>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[m]);
+    }
+
+    /**
+     * ============================================================================
+     * 4. 언어별 음성 인식 컨트롤러 (Language-Aware STT Controller)
+     * ============================================================================
+     */
+    const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let manualStopRequested = false;
+
+    /**
+     * [핵심 함수 4: 음성 인식(STT) 컨트롤러 초기화 및 이벤트 바인딩]
+     * - 선택된 원문 언어(ko-KR / en-US / ja-JP)를 정확히 주입하여 다국어 혼동 없이 인식률을 높입니다.
+     * - interimResults(중간 발화)와 isFinal(확정 문장)을 분리 처리하고,
+     *   문장이 확정될 때마다 자동으로 번역 라우터(routeTranslation)를 트리거합니다.
+     */
+    function initSpeechController() {
+      if (!SpeechRecognitionAPI) {
+        DOM.sttStatusMessage.textContent = '⚠️ 현재 브라우저는 음성 인식(Web Speech API)을 지원하지 않습니다. Chrome 또는 Edge를 사용해 주세요.';
+        DOM.sttStatusMessage.classList.add('text-rose-600', 'font-medium');
+        DOM.micToggleBtn.disabled = true;
+        DOM.micToggleBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        return;
+      }
+
+      recognition = new SpeechRecognitionAPI();
+      recognition.interimResults = true; // 실시간 중간 결과 활성화
+      recognition.maxAlternatives = 1;
+
+      // 인식 시작 이벤트
+      recognition.onstart = () => {
+        appState.isListening = true;
+        manualStopRequested = false;
+        updateMicUIState(true);
+        const currentMeta = LANGUAGE_META[appState.sourceLang];
+        DOM.sttStatusMessage.textContent = `🎙️ [${currentMeta.label} (${currentMeta.sttCode})] 음성 인식 중입니다. 말씀해 주세요...`;
+        DOM.sttStatusMessage.className = 'text-xs text-indigo-700 font-medium';
+      };
+
+      // 음성 결과 수신 이벤트 (중간 결과와 최종 결과 분리 처리)
+      recognition.onresult = (event) => {
+        let interimText = '';
+        let newlyFinalized = '';
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcriptChunk = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            newlyFinalized += transcriptChunk;
+          } else {
+            interimText += transcriptChunk;
+          }
+        }
+
+        // 1) 중간 인식 결과(interimResults) 실시간 표시
+        if (interimText) {
+          DOM.interimBox.classList.remove('hidden');
+          DOM.interimTranscript.textContent = interimText;
+        } else {
+          DOM.interimBox.classList.add('hidden');
+          DOM.interimTranscript.textContent = '';
+        }
+
+        // 2) 최종 확정 결과(finalTranscript) 반영 및 자동 번역 실행
+        if (newlyFinalized.trim()) {
+          const currentVal = DOM.sourceTextarea.value.trim();
+          const updatedVal = currentVal
+            ? `${currentVal} ${newlyFinalized.trim()}`
+            : newlyFinalized.trim();
+
+          DOM.sourceTextarea.value = updatedVal;
+          appState.finalTranscript = updatedVal;
+
+          // 확정된 전체 텍스트(또는 방금 확정된 문장)를 즉시 번역 파이프라인으로 전달
+          routeTranslation(updatedVal);
+        }
+      };
+
+      // 예외 상황(권한 거부, 무음 타임아웃, 네트워크 오류 등) 한국어 상세 처리
+      recognition.onerror = (event) => {
+        let errorMsg = '';
+        switch (event.error) {
+          case 'not-allowed':
+          case 'service-not-allowed':
+            errorMsg = '🚫 마이크 권한이 거부되었습니다. 브라우저 주소창의 자물쇠 아이콘에서 마이크 권한을 허용해 주세요.';
+            manualStopRequested = true;
+            break;
+          case 'no-speech':
+            errorMsg = '🔇 음성이 감지되지 않았습니다(무음 타임아웃). 마이크에 가까이 대고 다시 말씀해 주세요.';
+            break;
+          case 'audio-capture':
+            errorMsg = '🎤 연결된 마이크 장치를 찾을 수 없습니다. 마이크 연결 상태를 확인해 주세요.';
+            manualStopRequested = true;
+            break;
+          case 'network':
+            errorMsg = '🌐 음성 인식 서버와의 네트워크 연결이 불안정합니다.';
+            break;
+          case 'aborted':
+            errorMsg = '음성 인식이 중단되었습니다.';
+            break;
+          default:
+            errorMsg = `음성 인식 오류가 발생했습니다 (${event.error}).`;
+        }
+
+        DOM.sttStatusMessage.textContent = errorMsg;
+        DOM.sttStatusMessage.className = 'text-xs text-rose-600 font-medium';
+        if (manualStopRequested) {
+          showToast(errorMsg, 'error');
+        }
+      };
+
+      // 인식 종료 이벤트 (연속 인식 모드 지원)
+      recognition.onend = () => {
+        DOM.interimBox.classList.add('hidden');
+        DOM.interimTranscript.textContent = '';
+
+        // 사용자가 직접 중지하지 않았고 '연속 인식'이 체크되어 있으면 자동 재시작
+        if (DOM.continuousCheckbox.checked && !manualStopRequested && appState.isListening) {
+          try {
+            recognition.lang = LANGUAGE_META[appState.sourceLang].sttCode;
+            recognition.start();
+            return;
+          } catch (e) {
+            // 재시작 충돌 방지
+          }
+        }
+
+        appState.isListening = false;
+        updateMicUIState(false);
+        if (!DOM.sttStatusMessage.classList.contains('text-rose-600')) {
+          DOM.sttStatusMessage.textContent = '음성 인식이 종료되었습니다. 다시 시작하려면 마이크 버튼을 누르세요.';
+          DOM.sttStatusMessage.className = 'text-xs text-slate-500';
+        }
+      };
+    }
+
+    /**
+     * 음성 인식 시작/중지 토글 함수
+     */
+    function toggleSpeechRecognition() {
+      if (!recognition) return;
+
+      if (appState.isListening) {
+        manualStopRequested = true;
+        appState.isListening = false;
+        recognition.stop();
+        updateMicUIState(false);
+      } else {
+        manualStopRequested = false;
+        // 선택된 원문 언어(ko-KR / en-US / ja-JP)를 동적으로 설정
+        recognition.lang = LANGUAGE_META[appState.sourceLang].sttCode;
+        try {
+          recognition.start();
+        } catch (err) {
+          console.error('STT 시작 오류:', err);
+          showToast('음성 인식을 시작할 수 없습니다. 잠시 후 다시 시도해 주세요.', 'warning');
+        }
+      }
+    }
+
+    /**
+     * 마이크 버튼 및 라이브 인디케이터 시각 상태 갱신
+     */
+    function updateMicUIState(isRecording) {
+      if (isRecording) {
+        DOM.micToggleBtn.className = 'flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl font-semibold text-sm text-white bg-rose-600 hover:bg-rose-700 shadow-sm shadow-rose-200 transition-all active:scale-[0.98]';
+        DOM.micBtnLabel.textContent = '음성 인식 중지';
+        DOM.sttLiveIndicator.classList.remove('hidden');
+      } else {
+        DOM.micToggleBtn.className = 'flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm shadow-indigo-200 transition-all active:scale-[0.98]';
+        DOM.micBtnLabel.textContent = '음성 인식 시작';
+        DOM.sttLiveIndicator.classList.add('hidden');
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 5. 언어 방향 제어 및 이벤트 리스너 초기화
+     * ============================================================================
+     */
+
+    /**
+     * 원문 언어 및 목표 언어 UI 동기화
+     */
+    function syncLanguageUI() {
+      const srcMeta = LANGUAGE_META[appState.sourceLang];
+      const tgtMeta = LANGUAGE_META[appState.targetLang];
+
+      // 탭 활성 스타일 갱신
+      DOM.sourceTabs.forEach((btn) => {
+        const isActive = btn.dataset.lang === appState.sourceLang;
+        btn.className = isActive
+          ? 'source-tab py-2 px-3 rounded-lg text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm'
+          : 'source-tab py-2 px-3 rounded-lg text-sm font-medium transition-all text-slate-600 hover:text-slate-900';
+      });
+
+      DOM.targetTabs.forEach((btn) => {
+        const isActive = btn.dataset.lang === appState.targetLang;
+        btn.className = isActive
+          ? 'target-tab py-2 px-3 rounded-lg text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm'
+          : 'target-tab py-2 px-3 rounded-lg text-sm font-medium transition-all text-slate-600 hover:text-slate-900';
+      });
+
+      // 방향 배지 및 패널 타이틀 갱신
+      DOM.directionBadge.textContent = `${appState.sourceLang} → ${appState.targetLang}`;
+      DOM.sourcePanelLabel.textContent = `원문 (${srcMeta.label} · ${srcMeta.sttCode})`;
+      DOM.targetPanelLabel.textContent = `번역 결과 (${tgtMeta.label})`;
+
+      // 현재 음성 인식 중이라면 새 언어 코드로 즉시 재설정
+      if (appState.isListening && recognition) {
+        recognition.stop(); // onend 핸들러에서 새 recognition.lang으로 자동 재시작됨
+        showToast(`음성 인식 언어가 ${srcMeta.label}(${srcMeta.sttCode})로 변경되었습니다.`, 'info');
+      }
+    }
+
+    /**
+     * 초기 로드 시 localStorage 복원 및 모든 DOM 이벤트 연결
+     */
+    function bootstrapApp() {
+      // 1) localStorage에서 저장된 API 키 및 자동 폴백 설정 불러오기
+      const savedKey = localStorage.getItem(STORAGE_KEYS.DEEPL_API_KEY) || '';
+      const savedAutoFallback = localStorage.getItem(STORAGE_KEYS.AUTO_FALLBACK) === 'true';
+
+      appState.apiKey = savedKey;
+      appState.autoFallback = savedAutoFallback;
+      DOM.apiKeyInput.value = savedKey;
+      DOM.autoFallbackCheckbox.checked = savedAutoFallback;
+
+      updateEngineStatusBadge();
+      syncLanguageUI();
+      initSpeechController();
+
+      // 2) API 키 표시/숨기기 토글
+      DOM.toggleKeyBtn.addEventListener('click', () => {
+        const isPassword = DOM.apiKeyInput.type === 'password';
+        DOM.apiKeyInput.type = isPassword ? 'text' : 'password';
+        DOM.eyeShow.classList.toggle('hidden', isPassword);
+        DOM.eyeHide.classList.toggle('hidden', !isPassword);
+      });
+
+      // 3) API 키 저장 버튼
+      DOM.saveKeyBtn.addEventListener('click', () => {
+        const inputVal = DOM.apiKeyInput.value.trim();
+        appState.apiKey = inputVal;
+        appState.forceFreeMode = false; // 새 키 저장 시 강제 무료 모드 해제
+
+        if (inputVal) {
+          localStorage.setItem(STORAGE_KEYS.DEEPL_API_KEY, inputVal);
+          showToast('DeepL API 키가 브라우저에 안전하게 저장되었습니다.', 'success');
+        } else {
+          localStorage.removeItem(STORAGE_KEYS.DEEPL_API_KEY);
+          showToast('API 키가 비어 있어 무료 번역 모드로 설정되었습니다.', 'info');
+        }
+        updateEngineStatusBadge();
+      });
+
+      // 4) API 키 삭제 버튼
+      DOM.clearKeyBtn.addEventListener('click', () => {
+        DOM.apiKeyInput.value = '';
+        appState.apiKey = '';
+        appState.forceFreeMode = false;
+        localStorage.removeItem(STORAGE_KEYS.DEEPL_API_KEY);
+        updateEngineStatusBadge();
+        showToast('저장된 DeepL API 키가 삭제되었습니다. 무료 번역 모드로 동작합니다.', 'info');
+      });
+
+      // 5) 자동 폴백 체크박스 저장
+      DOM.autoFallbackCheckbox.addEventListener('change', (e) => {
+        appState.autoFallback = e.target.checked;
+        localStorage.setItem(STORAGE_KEYS.AUTO_FALLBACK, String(e.target.checked));
+      });
+
+      // 6) 원문 언어 탭 선택 (동일 언어 선택 시 기존 원문 언어로 자동 스왑)
+      DOM.sourceTabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const selected = btn.dataset.lang;
+          if (selected === appState.targetLang) {
+            appState.targetLang = appState.sourceLang;
+          }
+          appState.sourceLang = selected;
+          syncLanguageUI();
+          if (DOM.sourceTextarea.value.trim()) {
+            routeTranslation(DOM.sourceTextarea.value);
+          }
+        });
+      });
+
+      // 7) 목표 언어 탭 선택 (동일 언어 선택 시 기존 목표 언어로 자동 스왑)
+      DOM.targetTabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const selected = btn.dataset.lang;
+          if (selected === appState.sourceLang) {
+            appState.sourceLang = appState.targetLang;
+          }
+          appState.targetLang = selected;
+          syncLanguageUI();
+          if (DOM.sourceTextarea.value.trim()) {
+            routeTranslation(DOM.sourceTextarea.value);
+          }
+        });
+      });
+
+      // 8) 언어 방향 스왑 버튼
+      DOM.swapLangBtn.addEventListener('click', () => {
+        const temp = appState.sourceLang;
+        appState.sourceLang = appState.targetLang;
+        appState.targetLang = temp;
+        syncLanguageUI();
+
+        // 기존 번역 결과가 있으면 원문창으로 옮겨 연속 역번역 편의 제공
+        const currentTranslated = DOM.translatedOutput.textContent.trim();
+        if (currentTranslated && !DOM.usedProviderTag.classList.contains('hidden')) {
+          DOM.sourceTextarea.value = currentTranslated;
+          routeTranslation(currentTranslated);
+        }
+      });
+
+      // 9) 마이크 토글 / 수동 번역 / 지우기 버튼
+      DOM.micToggleBtn.addEventListener('click', toggleSpeechRecognition);
+
+      DOM.manualTranslateBtn.addEventListener('click', () => {
+        const text = DOM.sourceTextarea.value.trim();
+        if (!text) {
+          showToast('번역할 텍스트를 입력하거나 음성 인식을 먼저 진행해 주세요.', 'warning');
+          return;
+        }
+        routeTranslation(text);
+      });
+
+      DOM.clearTextBtn.addEventListener('click', () => {
+        DOM.sourceTextarea.value = '';
+        appState.finalTranscript = '';
+        DOM.interimBox.classList.add('hidden');
+        DOM.translatedOutput.innerHTML = '<span class="text-slate-400 text-base">음성 인식이 완료되거나 번역 버튼을 누르면 이곳에 결과가 표시됩니다.</span>';
+        DOM.usedProviderTag.classList.add('hidden');
+      });
+
+      // 10) 번역 결과 클립보드 복사 (iFrame 호환 execCommand 사용)
+      DOM.copyBtn.addEventListener('click', () => {
+        const text = DOM.translatedOutput.textContent.trim();
+        if (!text || DOM.usedProviderTag.classList.contains('hidden')) {
+          showToast('복사할 번역 결과가 없습니다.', 'warning');
+          return;
+        }
+
+        const tempInput = document.createElement('textarea');
+        tempInput.value = text;
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        try {
+          document.execCommand('copy');
+          showToast('번역 결과가 클립보드에 복사되었습니다.', 'success');
+        } catch (err) {
+          showToast('클립보드 복사에 실패했습니다.', 'error');
+        }
+        document.body.removeChild(tempInput);
+      });
+
+      // 11) 번역 결과 TTS 음성 듣기 (SpeechSynthesis)
+      DOM.speakBtn.addEventListener('click', () => {
+        const text = DOM.translatedOutput.textContent.trim();
+        if (!text || DOM.usedProviderTag.classList.contains('hidden')) {
+          showToast('재생할 번역 결과가 없습니다.', 'warning');
+          return;
+        }
+        if (!('speechSynthesis' in window)) {
+          showToast('현재 브라우저는 음성 합성(TTS)을 지원하지 않습니다.', 'warning');
+          return;
+        }
+
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = LANGUAGE_META[appState.targetLang].sttCode;
+        window.speechSynthesis.speak(utterance);
+      });
+
+      // 12) 히스토리 초기화
+      DOM.clearHistoryBtn.addEventListener('click', () => {
+        appState.history = [];
+        renderHistoryList();
+      });
+    }
+
+    // 페이지 로드 완료 시 부트스트랩 실행
+    window.addEventListener('DOMContentLoaded', bootstrapApp);
+  </script>
+</body>
+</html>
